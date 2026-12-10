@@ -1,0 +1,24 @@
+# Build artifacts
+bin/
+obj/
+out/
+publish/
+
+# Local development overrides & secrets
+appsettings.Development.json
+.env
+.env.*
+!.env.example
+*.user
+*.suo
+
+# Logs & temporary files
+logs/
+*.log
+.DS_Store
+Thumbs.db
+
+# IDE folders
+.vs/
+.vscode/
+.idea/

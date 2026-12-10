@@ -1,0 +1,19 @@
+[Unit]
+Description=RealEstate CRM ASP.NET Core 8 Web API
+After=network.target postgresql.service
+Wants=postgresql.service
+
+[Service]
+WorkingDirectory=/var/www/realestate-api
+ExecStart=/usr/bin/dotnet /var/www/realestate-api/Backend_RealEstate.dll
+Restart=always
+RestartSec=10
+KillSignal=SIGINT
+SyslogIdentifier=realestate-api
+User=www-data
+EnvironmentFile=/var/www/realestate-api/.env
+Environment=ASPNETCORE_ENVIRONMENT=Production
+Environment=ASPNETCORE_URLS=http://127.0.0.1:5180
+
+[Install]
+WantedBy=multi-user.target
