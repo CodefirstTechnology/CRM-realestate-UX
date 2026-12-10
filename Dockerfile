@@ -11,10 +11,10 @@ FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS runtime
 WORKDIR /app
 
 ENV ASPNETCORE_ENVIRONMENT=Production
-ENV ASPNETCORE_URLS=http://0.0.0.0:5180
+ENV ASPNETCORE_URLS=http://+:8080
 
 COPY --from=build /app/publish .
 
-EXPOSE 5180
+EXPOSE 8080
 
 ENTRYPOINT ["dotnet", "Backend_RealEstate.dll"]
