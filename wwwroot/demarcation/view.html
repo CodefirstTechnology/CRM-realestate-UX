@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Plot Boundary Viewer</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body, #map { width: 100%; height: 100%; font-family: system-ui, -apple-system, sans-serif; background: #0f172a; }
+    .info-bar {
+      position: fixed; bottom: 14px; left: 14px; right: 14px; z-index: 1000;
+      background: rgba(15, 23, 42, 0.92); color: #f8fafc; padding: 12px 14px;
+      border-radius: 12px; display: flex; justify-content: space-between; align-items: center;
+      border: 1px solid rgba(148, 163, 184, 0.25); backdrop-filter: blur(8px);
+    }
+    .title { font-size: 14px; font-weight: 700; }
+    .sub { font-size: 12px; color: #94a3b8; margin-top: 2px; }
+    .kml-btn {
+      background: #0d6efd; color: #fff; text-decoration: none; padding: 8px 12px;
+      border-radius: 8px; font-size: 12px; font-weight: 600; white-space: nowrap;
+    }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+  <div class="info-bar">
+    <div>
+      <div class="title" id="propTitle">Loading demarcation...</div>
+      <div class="sub" id="propStats">Fetching satellite boundary</div>
+    </div>
+    <a class="kml-btn" id="kmlLink" href="#">Download KML</a>
+  </div>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    (async function () {
+      const parts = window.location.pathname.split('/').filter(Boolean);
+      const propId = parts[parts.length - 1];
+      const params = new URLSearchParams(window.location.search);
+      const userId = params.get('userId');
+      const qs = userId ? ('?userId=' + encodeURIComponent(userId)) : '';
+
+      document.getElementById('kmlLink').href = '/api/properties/' + propId + '/demarcation/kml';
+
+      const map = L.map('map', { zoomControl: true }).setView([18.5204, 73.8567], 17);
+      L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+        maxZoom: 20,
+        attribution: 'Satellite'
+      }).addTo(map);
+
+      try {
+        const res = await fetch('/api/properties/' + propId + '/demarcation' + qs);
+        const json = await res.json();
+        document.getElementById('propTitle').textContent = json.title || ('Property #' + propId);
+        const d = json.data;
+        if (d && Array.isArray(d.points) && d.points.length >= 3) {
+          const latlngs = d.points.map(p => [p.lat, p.lng]);
+          const poly = L.polygon(latlngs, { color: '#38bdf8', weight: 3, fillColor: '#0ea5e9', fillOpacity: 0.35 }).addTo(map);
+          latlngs.forEach((ll, idx) => L.circleMarker(ll, { radius: 5, color: '#fff', fillColor: '#f59e0b', fillOpacity: 1 }).bindTooltip('P' + (idx + 1)).addTo(map));
+          map.fitBounds(poly.getBounds(), { padding: [40, 40] });
+          const sqft = d.area_sqft ? Math.round(d.area_sqft).toLocaleString('en-IN') : '0';
+          const guntha = d.area_guntha ? Number(d.area_guntha).toFixed(2) : '0.00';
+          document.getElementById('propStats').textContent = `${d.points.length} corners • ${sqft} Sq.Ft (${guntha} Gunthas)`;
+        } else {
+          document.getElementById('propStats').textContent = 'No boundary points saved yet.';
+        }
+      } catch (err) {
+        document.getElementById('propStats').textContent = 'Failed to load demarcation.';
+      }
+    })();
+  </script>
+</body>
+</html>

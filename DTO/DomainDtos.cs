@@ -96,6 +96,50 @@ namespace RealEstateCRM.DTO
         public string Facing { get; set; } = string.Empty;
         public string FloorNumber { get; set; } = string.Empty;
         public string PossessionStatus { get; set; } = string.Empty;
+        public int? AgencyId { get; set; }
+        public int? Bedrooms { get; set; }
+        public int? Bathrooms { get; set; }
+        public string? AreaUnit { get; set; }
+        public string? ListingAs { get; set; }
+        public string? OwnerName { get; set; }
+        public decimal? Deposit { get; set; }
+        public string? PropertyStatus { get; set; }
+        public DateOnly? AvailableFrom { get; set; }
+        public string? ShopType { get; set; }
+        public string? IdealFor { get; set; }
+        public int? SharingOccupancy { get; set; }
+        public decimal? PlotLength { get; set; }
+        public decimal? PlotBreadth { get; set; }
+        public bool? IsUnderLoan { get; set; }
+        public short? Furnishing { get; set; }
+        public short? PreferredGender { get; set; }
+        public short? PreferredTenantType { get; set; }
+        public string? GateClosingTime { get; set; }
+        public bool? PgRoomCleaning { get; set; }
+        public bool? PgLaundry { get; set; }
+        public bool? PgWarden { get; set; }
+        public bool? PgMess { get; set; }
+        public bool? PgParking { get; set; }
+        public bool? RuleNoSmoking { get; set; }
+        public bool? RuleNoDrinking { get; set; }
+        public bool? RuleNoNonVeg { get; set; }
+        public string? OtherRules { get; set; }
+        public short? FloorsAllowed { get; set; }
+        public bool? HasFencing { get; set; }
+        public bool? RoadConnected { get; set; }
+        public bool? FencingPresent { get; set; }
+        public bool? ElectricityAvailable { get; set; }
+        public bool? DrainageProvision { get; set; }
+        public bool? IsFollowupDone { get; set; }
+        public string? Amenities { get; set; }
+        public string? NearbyLandmarks { get; set; }
+        public string? BrokerFollowupNotes { get; set; }
+        public string? Document712 { get; set; }
+        public string? PrimaryImageUrl { get; set; }
+        public string? State { get; set; }
+        public string? District { get; set; }
+        public string? DemarcationData { get; set; }
+        public string? DemarcationKml { get; set; }
         public List<PropertyMediaUpsertDto>? Media { get; set; }
     }
 
@@ -131,6 +175,15 @@ namespace RealEstateCRM.DTO
         public string? FinancingType { get; set; }
         public string? PreferredVisitSlot { get; set; }
         public int? MatchedPropertyId { get; set; }
+        public int? AgencyId { get; set; }
+        public int? PropertyId { get; set; }
+        public string? ClientType { get; set; }
+        public string? Priority { get; set; }
+        public string? State { get; set; }
+        public string? District { get; set; }
+        public string? City { get; set; }
+        public string? ProgressHistory { get; set; }
+        public int? HandledByBrokerId { get; set; }
     }
 
     public class LeadStatusUpdateDto

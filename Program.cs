@@ -36,7 +36,11 @@ builder.Services.AddCors(options =>
         }
         else if (builder.Environment.IsDevelopment())
         {
-            policy.WithOrigins("http://localhost:4200", "https://localhost:4200")
+            policy.WithOrigins(
+                    "http://localhost:4200",
+                    "https://localhost:4200",
+                    "http://localhost:8081",
+                    "http://localhost:19006")
                 .AllowAnyMethod()
                 .AllowAnyHeader()
                 .AllowCredentials();
@@ -73,6 +77,7 @@ if (swaggerEnabled)
 }
 
 app.UseCors("ConfiguredCors");
+app.UseStaticFiles();
 if (app.Environment.IsDevelopment())
 {
     app.UseHttpsRedirection();

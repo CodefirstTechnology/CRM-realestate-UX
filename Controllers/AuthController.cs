@@ -215,7 +215,13 @@ namespace RealEstateCRM.Controllers
                     Phone = u.Phone,
                     RoleId = u.RoleId,
                     Role = u.Role != null ? u.Role.Name : string.Empty,
+                    AgencyId = u.AgencyId ?? 1,
+                    AgencyName = string.IsNullOrWhiteSpace(u.AgencyName) ? "Vanik Ventures" : u.AgencyName,
+                    ProfilePic = u.ProfilePic,
+                    EmergencyContact = u.EmergencyContact ?? string.Empty,
+                    Address = u.Address ?? string.Empty,
                     IsActive = u.IsActive,
+                    IsDeleted = u.IsDeleted ?? !u.IsActive,
                     CreatedAt = u.CreatedAt,
                     LastActiveAt = u.LastActiveAt,
                     FirstLoginAt = u.FirstLoginAt,
@@ -224,6 +230,39 @@ namespace RealEstateCRM.Controllers
                 .ToListAsync();
 
             return Ok(users);
+        }
+
+        [HttpGet("profile")]
+        public async Task<IActionResult> GetOwnProfile([FromQuery] int userId)
+        {
+            var err = await AuditUserValidation.ValidateAuditUserAsync(_context, userId);
+            if (err != null) return err;
+
+            var user = await _context.Users.AsNoTracking().Include(u => u.Role).FirstOrDefaultAsync(u => u.Id == userId && u.IsActive);
+            if (user == null) return NotFound();
+
+            return Ok(await ToSessionAsync(user));
+        }
+
+        [HttpPut("profile")]
+        public async Task<IActionResult> UpdateOwnProfile([FromQuery] int userId, [FromBody] UpdateProfileRequest req)
+        {
+            if (req == null) return BadRequest("Profile payload is required.");
+            var err = await AuditUserValidation.ValidateAuditUserAsync(_context, userId);
+            if (err != null) return err;
+
+            AuditUserValidation.SetAuditUser(_context, userId);
+            var user = await _context.Users.Include(u => u.Role).FirstOrDefaultAsync(u => u.Id == userId && u.IsActive);
+            if (user == null) return NotFound();
+
+            if (!string.IsNullOrWhiteSpace(req.FullName)) user.FullName = req.FullName.Trim();
+            if (req.Phone != null) user.Phone = req.Phone.Trim();
+            if (req.EmergencyContact != null) user.EmergencyContact = req.EmergencyContact.Trim();
+            if (req.Address != null) user.Address = req.Address.Trim();
+            if (req.ProfilePic != null) user.ProfilePic = req.ProfilePic.Trim();
+
+            await _context.SaveChangesAsync();
+            return Ok(await ToSessionAsync(user));
         }
 
         [HttpGet("users/{id:int}")]
@@ -271,6 +310,7 @@ namespace RealEstateCRM.Controllers
         }
 
         [HttpPost("change-password")]
+        [HttpPut("change-password")]
         public async Task<IActionResult> ChangePassword([FromQuery] int userId, [FromBody] ChangePasswordRequest req)
         {
             if (req == null || string.IsNullOrWhiteSpace(req.CurrentPassword) || string.IsNullOrWhiteSpace(req.NewPassword))
@@ -333,6 +373,13 @@ namespace RealEstateCRM.Controllers
                 RoleId = u.RoleId,
                 Role = u.Role?.Name ?? string.Empty,
                 Token = Convert.ToBase64String(Guid.NewGuid().ToByteArray())[..22],
+                AgencyId = u.AgencyId ?? 1,
+                AgencyName = string.IsNullOrWhiteSpace(u.AgencyName) ? "Vanik Ventures" : u.AgencyName,
+                ReferralCode = u.ReferralCode,
+                ProfilePic = u.ProfilePic,
+                EmergencyContact = u.EmergencyContact ?? string.Empty,
+                Address = u.Address ?? string.Empty,
+                IsDeleted = u.IsDeleted ?? !u.IsActive,
                 Permissions = perms,
                 LastActiveAt = u.LastActiveAt,
                 FirstLoginAt = u.FirstLoginAt,

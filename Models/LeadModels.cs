@@ -178,6 +178,38 @@ namespace RealEstateCRM.Models
 
         [Column("updated_by")]
         public int? UpdatedBy { get; set; }
+
+        [Column("agency_id")]
+        public int? AgencyId { get; set; } = 1;
+
+        [Column("property_id")]
+        public int? PropertyId { get; set; }
+
+        [Column("client_type")]
+        [MaxLength(100)]
+        public string? ClientType { get; set; } = "Investor";
+
+        [Column("priority")]
+        [MaxLength(50)]
+        public string? Priority { get; set; } = "Medium";
+
+        [Column("state")]
+        [MaxLength(100)]
+        public string? State { get; set; }
+
+        [Column("district")]
+        [MaxLength(100)]
+        public string? District { get; set; }
+
+        [Column("city")]
+        [MaxLength(100)]
+        public string? City { get; set; }
+
+        [Column("handled_by_broker_id")]
+        public int? HandledByBrokerId { get; set; }
+
+        [Column("progress_history", TypeName = "jsonb")]
+        public string? ProgressHistory { get; set; } = "[]";
     }
 
     [Table("whatsapp_messages")]

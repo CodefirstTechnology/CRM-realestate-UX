@@ -36,6 +36,15 @@ namespace RealEstateCRM.DTO
         public bool? IsActive { get; set; }
     }
 
+    public class UpdateProfileRequest
+    {
+        public string? FullName { get; set; }
+        public string? Phone { get; set; }
+        public string? EmergencyContact { get; set; }
+        public string? Address { get; set; }
+        public string? ProfilePic { get; set; }
+    }
+
     public class UserSessionDto
     {
         public int Id { get; set; }
@@ -45,6 +54,13 @@ namespace RealEstateCRM.DTO
         public int? RoleId { get; set; }
         public string Role { get; set; } = string.Empty;
         public string Token { get; set; } = string.Empty;
+        public int? AgencyId { get; set; } = 1;
+        public string AgencyName { get; set; } = "Vanik Ventures";
+        public string? ReferralCode { get; set; }
+        public string? ProfilePic { get; set; }
+        public string EmergencyContact { get; set; } = string.Empty;
+        public string Address { get; set; } = string.Empty;
+        public bool IsDeleted { get; set; }
         public IReadOnlyList<UserPermissionDto> Permissions { get; set; } = Array.Empty<UserPermissionDto>();
         public DateTime? LastActiveAt { get; set; }
         public DateTime? FirstLoginAt { get; set; }
@@ -59,7 +75,13 @@ namespace RealEstateCRM.DTO
         public string Phone { get; set; } = string.Empty;
         public int? RoleId { get; set; }
         public string Role { get; set; } = string.Empty;
+        public int? AgencyId { get; set; } = 1;
+        public string AgencyName { get; set; } = "Vanik Ventures";
+        public string? ProfilePic { get; set; }
+        public string EmergencyContact { get; set; } = string.Empty;
+        public string Address { get; set; } = string.Empty;
         public bool IsActive { get; set; }
+        public bool IsDeleted { get; set; }
         public DateTime CreatedAt { get; set; }
         public DateTime? LastActiveAt { get; set; }
         public DateTime? FirstLoginAt { get; set; }

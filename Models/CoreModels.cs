@@ -162,6 +162,30 @@ namespace RealEstateCRM.Models
 
         [Column("updated_by")]
         public int? UpdatedBy { get; set; }
+
+        [Column("agency_id")]
+        public int? AgencyId { get; set; } = 1;
+
+        [Column("agency_name")]
+        [MaxLength(255)]
+        public string? AgencyName { get; set; } = "Vanik Ventures";
+
+        [Column("referral_code")]
+        [MaxLength(16)]
+        public string? ReferralCode { get; set; }
+
+        [Column("profile_pic")]
+        public string? ProfilePic { get; set; }
+
+        [Column("emergency_contact")]
+        [MaxLength(50)]
+        public string? EmergencyContact { get; set; } = string.Empty;
+
+        [Column("address")]
+        public string? Address { get; set; } = string.Empty;
+
+        [Column("is_deleted")]
+        public bool? IsDeleted { get; set; } = false;
     }
 
     [Table("company_profiles")]

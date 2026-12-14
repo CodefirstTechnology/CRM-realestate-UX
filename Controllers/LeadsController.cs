@@ -87,6 +87,15 @@ namespace RealEstateCRM.Controllers
                     l.FinancingType,
                     l.PreferredVisitSlot,
                     l.MatchedPropertyId,
+                    l.PropertyId,
+                    l.AgencyId,
+                    l.ClientType,
+                    l.Priority,
+                    l.State,
+                    l.District,
+                    l.City,
+                    l.HandledByBrokerId,
+                    l.ProgressHistory,
                     l.FreeReplyWindowExpiresAt,
                     l.Status,
                     l.LostReason,
@@ -230,6 +239,15 @@ namespace RealEstateCRM.Controllers
                 lead.FormId,
                 lead.FormName,
                 lead.MatchedPropertyId,
+                lead.PropertyId,
+                lead.AgencyId,
+                lead.ClientType,
+                lead.Priority,
+                lead.State,
+                lead.District,
+                lead.City,
+                lead.HandledByBrokerId,
+                lead.ProgressHistory,
                 matchedPropertyCode = lead.MatchedProperty != null ? lead.MatchedProperty.PropertyCode : null,
                 matchedPropertyTitle = lead.MatchedProperty != null ? lead.MatchedProperty.Title : null,
                 lead.RawFormAnswersJson,
@@ -271,6 +289,7 @@ namespace RealEstateCRM.Controllers
 
             AuditUserValidation.SetAuditUser(_db, userId);
 
+            var linkedPropId = dto.PropertyId ?? dto.MatchedPropertyId;
             var entity = new Lead
             {
                 FirstName = dto.FirstName?.Trim() ?? string.Empty,
@@ -293,7 +312,16 @@ namespace RealEstateCRM.Controllers
                 BuyerPurpose = dto.BuyerPurpose?.Trim() ?? string.Empty,
                 FinancingType = dto.FinancingType?.Trim() ?? string.Empty,
                 PreferredVisitSlot = dto.PreferredVisitSlot?.Trim() ?? string.Empty,
-                MatchedPropertyId = dto.MatchedPropertyId,
+                MatchedPropertyId = linkedPropId,
+                PropertyId = linkedPropId,
+                AgencyId = dto.AgencyId ?? 1,
+                ClientType = string.IsNullOrWhiteSpace(dto.ClientType) ? "Investor" : dto.ClientType.Trim(),
+                Priority = string.IsNullOrWhiteSpace(dto.Priority) ? "Medium" : dto.Priority.Trim(),
+                State = dto.State?.Trim(),
+                District = dto.District?.Trim(),
+                City = dto.City?.Trim(),
+                HandledByBrokerId = dto.HandledByBrokerId,
+                ProgressHistory = string.IsNullOrWhiteSpace(dto.ProgressHistory) ? "[]" : dto.ProgressHistory.Trim(),
                 RawFormAnswersJson = "{}",
                 Notes = dto.Notes?.Trim() ?? string.Empty,
                 IsActive = true,
@@ -338,7 +366,17 @@ namespace RealEstateCRM.Controllers
             entity.BuyerPurpose = dto.BuyerPurpose?.Trim() ?? entity.BuyerPurpose;
             entity.FinancingType = dto.FinancingType?.Trim() ?? entity.FinancingType;
             entity.PreferredVisitSlot = dto.PreferredVisitSlot?.Trim() ?? entity.PreferredVisitSlot;
-            entity.MatchedPropertyId = dto.MatchedPropertyId ?? entity.MatchedPropertyId;
+            var linkedPropId = dto.PropertyId ?? dto.MatchedPropertyId ?? entity.MatchedPropertyId ?? entity.PropertyId;
+            entity.MatchedPropertyId = linkedPropId;
+            entity.PropertyId = linkedPropId;
+            if (dto.AgencyId.HasValue) entity.AgencyId = dto.AgencyId.Value;
+            if (!string.IsNullOrWhiteSpace(dto.ClientType)) entity.ClientType = dto.ClientType.Trim();
+            if (!string.IsNullOrWhiteSpace(dto.Priority)) entity.Priority = dto.Priority.Trim();
+            if (dto.State != null) entity.State = dto.State.Trim();
+            if (dto.District != null) entity.District = dto.District.Trim();
+            if (dto.City != null) entity.City = dto.City.Trim();
+            if (dto.HandledByBrokerId.HasValue) entity.HandledByBrokerId = dto.HandledByBrokerId;
+            if (!string.IsNullOrWhiteSpace(dto.ProgressHistory)) entity.ProgressHistory = dto.ProgressHistory.Trim();
             entity.Notes = dto.Notes?.Trim() ?? string.Empty;
 
             await _db.SaveChangesAsync();
