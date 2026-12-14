@@ -58,7 +58,7 @@ namespace RealEstateCRM.DATA
             modelBuilder.Entity<User>().HasIndex(u => u.Email).IsUnique();
             modelBuilder.Entity<User>()
                 .HasOne(u => u.Role).WithMany().HasForeignKey(u => u.RoleId).OnDelete(DeleteBehavior.SetNull);
-            modelBuilder.Entity<User>().Property(e => e.Id).UseIdentityAlwaysColumn();
+            modelBuilder.Entity<User>().Property(e => e.Id).UseIdentityByDefaultColumn();
 
             modelBuilder.Entity<Role>().HasIndex(r => r.Name).IsUnique();
             modelBuilder.Entity<Role>().Property(e => e.Id).UseIdentityAlwaysColumn();
@@ -85,7 +85,7 @@ namespace RealEstateCRM.DATA
                 .HasOne(c => c.OwnerUser).WithMany().HasForeignKey(c => c.OwnerUserId).OnDelete(DeleteBehavior.SetNull);
             modelBuilder.Entity<Contact>().HasIndex(c => c.ContactType);
 
-            modelBuilder.Entity<Property>().Property(e => e.Id).UseIdentityAlwaysColumn();
+            modelBuilder.Entity<Property>().Property(e => e.Id).UseIdentityByDefaultColumn();
             modelBuilder.Entity<Property>().HasIndex(p => p.PropertyCode).IsUnique();
             modelBuilder.Entity<Property>().HasIndex(p => new { p.Status, p.PropertyType, p.TransactionType, p.City });
             modelBuilder.Entity<Property>()
@@ -93,11 +93,11 @@ namespace RealEstateCRM.DATA
             modelBuilder.Entity<Property>()
                 .HasOne(p => p.AssignedAgent).WithMany().HasForeignKey(p => p.AssignedAgentId).OnDelete(DeleteBehavior.SetNull);
 
-            modelBuilder.Entity<PropertyMedia>().Property(e => e.Id).UseIdentityAlwaysColumn();
+            modelBuilder.Entity<PropertyMedia>().Property(e => e.Id).UseIdentityByDefaultColumn();
             modelBuilder.Entity<PropertyMedia>()
                 .HasOne(m => m.Property).WithMany(p => p.Media).HasForeignKey(m => m.PropertyId).OnDelete(DeleteBehavior.Cascade);
 
-            modelBuilder.Entity<Lead>().Property(e => e.Id).UseIdentityAlwaysColumn();
+            modelBuilder.Entity<Lead>().Property(e => e.Id).UseIdentityByDefaultColumn();
             modelBuilder.Entity<Lead>().HasIndex(l => new { l.IsActive, l.Status, l.LeadOwnerId });
             modelBuilder.Entity<Lead>().HasIndex(l => l.ExternalLeadId);
             modelBuilder.Entity<Lead>().HasIndex(l => l.WaId);
@@ -136,7 +136,7 @@ namespace RealEstateCRM.DATA
                 .HasOne(a => a.User).WithMany().HasForeignKey(a => a.UserId).OnDelete(DeleteBehavior.Cascade);
             modelBuilder.Entity<LeadSyncLog>().Property(e => e.Id).UseIdentityAlwaysColumn();
 
-            modelBuilder.Entity<SiteVisit>().Property(e => e.Id).UseIdentityAlwaysColumn();
+            modelBuilder.Entity<SiteVisit>().Property(e => e.Id).UseIdentityByDefaultColumn();
             modelBuilder.Entity<SiteVisit>().HasIndex(v => v.VisitCode).IsUnique();
             modelBuilder.Entity<SiteVisit>().HasIndex(v => new { v.ScheduledAt, v.VisitStatus });
             modelBuilder.Entity<SiteVisit>()
@@ -146,7 +146,7 @@ namespace RealEstateCRM.DATA
             modelBuilder.Entity<SiteVisit>()
                 .HasOne(v => v.Agent).WithMany().HasForeignKey(v => v.AgentId).OnDelete(DeleteBehavior.SetNull);
 
-            modelBuilder.Entity<Deal>().Property(e => e.Id).UseIdentityAlwaysColumn();
+            modelBuilder.Entity<Deal>().Property(e => e.Id).UseIdentityByDefaultColumn();
             modelBuilder.Entity<Deal>().HasIndex(d => d.DealNumber).IsUnique();
             modelBuilder.Entity<Deal>().HasIndex(d => new { d.IsActive, d.Status, d.DealOwnerId });
             modelBuilder.Entity<Deal>()

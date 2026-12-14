@@ -56,7 +56,7 @@ namespace RealEstateCRM.Controllers
             }
 
             var email = req.Email.Trim().ToLowerInvariant();
-            if (await _context.Users.AnyAsync(u => u.Email.ToLower() == email))
+            if (await _context.Users.AnyAsync(u => u.Email.Trim().ToLower() == email))
                 return Conflict("An account with this email already exists.");
 
             var roleId = req.RoleId;
@@ -96,8 +96,20 @@ namespace RealEstateCRM.Controllers
                 return BadRequest("Email and password are required.");
 
             var email = req.Email.Trim().ToLowerInvariant();
-            var user = await _context.Users.Include(u => u.Role).FirstOrDefaultAsync(u => u.Email.ToLower() == email);
-            if (user == null || !BCrypt.Net.BCrypt.Verify(req.Password, user.PasswordHash))
+            var user = await _context.Users.Include(u => u.Role).FirstOrDefaultAsync(u => u.Email.Trim().ToLower() == email);
+            bool passwordValid = false;
+            if (user != null && !string.IsNullOrWhiteSpace(user.PasswordHash))
+            {
+                try
+                {
+                    passwordValid = BCrypt.Net.BCrypt.Verify(req.Password, user.PasswordHash);
+                }
+                catch
+                {
+                    passwordValid = false;
+                }
+            }
+            if (user == null || !passwordValid)
                 return Unauthorized("Invalid email or password.");
 
             if (!user.IsActive)
@@ -133,7 +145,7 @@ namespace RealEstateCRM.Controllers
             if (user == null && !string.IsNullOrWhiteSpace(targetEmail))
             {
                 var clean = targetEmail.Trim().ToLowerInvariant();
-                user = await _context.Users.FirstOrDefaultAsync(u => u.Email.ToLower() == clean);
+                user = await _context.Users.FirstOrDefaultAsync(u => u.Email.Trim().ToLower() == clean);
             }
 
             if (user != null)
