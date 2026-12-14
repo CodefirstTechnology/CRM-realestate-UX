@@ -160,20 +160,41 @@ namespace RealEstateCRM.Controllers
         {
             var err = await RbacAuthorization.RequirePermissionAsync(_db, _rbac, userId, "site_visits.edit");
             if (err != null) return err;
+            if (dto == null || dto.LeadId <= 0 || dto.PropertyId <= 0)
+                return BadRequest("Lead and Property are required.");
 
             var visit = await _db.SiteVisits.FirstOrDefaultAsync(v => v.Id == id && v.IsActive);
             if (visit == null) return NotFound();
 
+            var lead = await _db.Leads.FirstOrDefaultAsync(l => l.Id == dto.LeadId && l.IsActive);
+            if (lead == null) return BadRequest("Selected buyer lead not found.");
+            var propertyExists = await _db.Properties.AsNoTracking().AnyAsync(p => p.Id == dto.PropertyId && p.IsActive);
+            if (!propertyExists) return BadRequest("Selected property not found.");
+
             AuditUserValidation.SetAuditUser(_db, userId);
+            var nextStatus = string.IsNullOrWhiteSpace(dto.VisitStatus) ? "Scheduled" : dto.VisitStatus.Trim();
             visit.LeadId = dto.LeadId;
             visit.PropertyId = dto.PropertyId;
             visit.AgentId = dto.AgentId;
             visit.ScheduledAt = dto.ScheduledAt.ToUniversalTime();
             visit.PickupRequired = dto.PickupRequired;
-            visit.VisitStatus = dto.VisitStatus;
+            visit.VisitStatus = nextStatus;
+            visit.CompletedAt = nextStatus == "Completed" ? (visit.CompletedAt ?? DateTime.UtcNow) : null;
             visit.BuyerInterest = dto.BuyerInterest?.Trim() ?? string.Empty;
             visit.FeedbackNotes = dto.FeedbackNotes?.Trim() ?? string.Empty;
             visit.NextFollowupAt = dto.NextFollowupAt?.ToUniversalTime();
+
+            if (nextStatus == "Completed")
+            {
+                if (lead.Status is "New" or "Contacted" or "Qualified" or "Visit Scheduled")
+                {
+                    lead.Status = "Visit Done";
+                }
+                if (visit.NextFollowupAt.HasValue)
+                {
+                    lead.NextFollowupAt = visit.NextFollowupAt;
+                }
+            }
 
             await _db.SaveChangesAsync();
             return Ok(new { visit.Id, visit.VisitCode, visit.VisitStatus });
