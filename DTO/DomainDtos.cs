@@ -234,6 +234,7 @@ namespace RealEstateCRM.DTO
         public string CommissionStatus { get; set; } = "Pending";
         public string Status { get; set; } = "Token Paid";
         public string LostReason { get; set; } = string.Empty;
+        public string? Comment { get; set; }
         public DateTime? ExpectedCloseDate { get; set; }
         public string Notes { get; set; } = string.Empty;
     }

@@ -14,11 +14,16 @@ namespace RealEstateCRM.Controllers
     {
         private readonly RealEstateDbContext _db;
         private readonly IRbacService _rbac;
+        private readonly IDealStageTransitionValidator _stageValidator;
 
-        public DealsController(RealEstateDbContext db, IRbacService rbac)
+        public DealsController(
+            RealEstateDbContext db,
+            IRbacService rbac,
+            IDealStageTransitionValidator stageValidator)
         {
             _db = db;
             _rbac = rbac;
+            _stageValidator = stageValidator;
         }
 
         [HttpGet]
@@ -47,6 +52,7 @@ namespace RealEstateCRM.Controllers
             if (!string.IsNullOrWhiteSpace(status))
                 scoped = scoped.Where(d => d.Status.ToLower() == status.Trim().ToLower());
 
+            var nowUtc = DateTime.UtcNow.Date;
             var rows = await scoped.OrderByDescending(d => d.Id)
                 .Select(d => new
                 {
@@ -76,8 +82,16 @@ namespace RealEstateCRM.Controllers
                     d.CommissionAmount,
                     d.CommissionStatus,
                     d.Status,
+                    d.LostReason,
                     d.ExpectedCloseDate,
                     d.CreatedAt,
+                    verifiedDocsCount = d.Documents.Count(doc => doc.IsVerified),
+                    totalDocsCount = d.Documents.Count(),
+                    verifiedDocTypes = d.Documents.Where(doc => doc.IsVerified).Select(doc => doc.DocumentType).ToList(),
+                    totalAmountPaid = d.PaymentMilestones.Sum(m => (decimal?)m.AmountPaid) ?? 0m,
+                    hasOverdueMilestones = d.PaymentMilestones.Any(m => m.Status == "Overdue"),
+                    hasPendingMilestones = d.PaymentMilestones.Any(m => m.Status == "Pending" || m.Status == "Overdue"),
+                    hasDueUnpaidMilestones = d.PaymentMilestones.Any(m => m.DueDate != null && m.DueDate.Value.Date <= nowUtc && m.Status != "Paid"),
                 })
                 .ToListAsync();
 
@@ -90,21 +104,40 @@ namespace RealEstateCRM.Controllers
             var err = await RbacAuthorization.RequirePermissionAsync(_db, _rbac, userId, "deals.view");
             if (err != null) return err;
 
-            var d = await _db.Deals.AsNoTracking()
+            var exists = await _db.Deals.AsNoTracking().AnyAsync(x => x.Id == id && x.IsActive);
+            if (!exists) return NotFound();
+
+            var scopedQ = await RbacRecordScopeHelper.ApplyDealOwnerScopeAsync(
+                _db, _rbac, userId,
+                _db.Deals.AsNoTracking().Where(x => x.IsActive && x.Id == id));
+
+            var d = await scopedQ
                 .Include(x => x.Lead)
                 .Include(x => x.BuyerContact)
                 .Include(x => x.Property)
                 .Include(x => x.DealOwner)
                 .Include(x => x.PaymentMilestones)
                 .Include(x => x.Documents)
-                .FirstOrDefaultAsync(x => x.Id == id && x.IsActive);
+                .FirstOrDefaultAsync();
 
-            if (d == null) return NotFound();
+            if (d == null) return ApiForbiddenResult.Create("You do not have access to this booking.");
 
             var stageHistories = await _db.DealStageHistories.AsNoTracking()
                 .Where(h => h.DealId == id)
                 .OrderByDescending(h => h.ChangedAt)
                 .ToListAsync();
+
+            var userIds = stageHistories
+                .Where(h => h.ChangedByUserId.HasValue)
+                .Select(h => h.ChangedByUserId!.Value)
+                .Distinct()
+                .ToList();
+
+            var userNames = userIds.Count == 0
+                ? new Dictionary<int, string>()
+                : await _db.Users.AsNoTracking()
+                    .Where(u => userIds.Contains(u.Id))
+                    .ToDictionaryAsync(u => u.Id, u => u.FullName);
 
             var activities = await _db.ActivityLogs.AsNoTracking()
                 .Where(a => a.EntityType == "deal" && a.EntityId == id)
@@ -198,6 +231,9 @@ namespace RealEstateCRM.Controllers
                         h.PreviousStage,
                         h.NewStage,
                         h.ChangedByUserId,
+                        changedByUserName = h.ChangedByUserId.HasValue && userNames.TryGetValue(h.ChangedByUserId.Value, out var uname)
+                            ? uname
+                            : "System",
                         h.ChangedAt,
                         h.Comment,
                     })
@@ -214,6 +250,34 @@ namespace RealEstateCRM.Controllers
             if (dto == null || string.IsNullOrWhiteSpace(dto.Title))
                 return BadRequest("Booking title is required.");
 
+            var rawStatus = string.IsNullOrWhiteSpace(dto.Status) ? "Token Paid" : dto.Status.Trim();
+            var normalizedStatus = _stageValidator.NormalizeStage(rawStatus);
+            if (normalizedStatus == null)
+            {
+                return BadRequest(new
+                {
+                    code = "INVALID_STAGE",
+                    message = $"Invalid deal stage '{rawStatus}'. Allowed stages: {string.Join(", ", DealStageTransitionValidator.CanonicalStages)}.",
+                });
+            }
+
+            if (string.Equals(normalizedStatus, "Lost", StringComparison.Ordinal) && string.IsNullOrWhiteSpace(dto.LostReason))
+            {
+                return BadRequest(new
+                {
+                    code = "LOST_REASON_REQUIRED",
+                    message = "Lost reason is required when marking a deal Lost.",
+                    targetStage = normalizedStatus,
+                });
+            }
+
+            // Prevent double-booking a property
+            if (dto.PropertyId is > 0 && !string.Equals(normalizedStatus, "Lost", StringComparison.Ordinal))
+            {
+                var bookingConflict = await ValidatePropertyNotDoubleBookedAsync(dto.PropertyId.Value, excludeDealId: null);
+                if (bookingConflict != null) return bookingConflict;
+            }
+
             AuditUserValidation.SetAuditUser(_db, userId);
 
             var ym = DateTime.UtcNow.ToString("yyyyMM");
@@ -227,7 +291,6 @@ namespace RealEstateCRM.Controllers
             }
 
             var commissionAmt = dto.CommissionAmount ?? Math.Round(dto.AgreedPrice * (dto.CommissionPercent / 100m), 2);
-            var status = string.IsNullOrWhiteSpace(dto.Status) ? "Token Paid" : dto.Status.Trim();
 
             var deal = new Deal
             {
@@ -244,23 +307,19 @@ namespace RealEstateCRM.Controllers
                 CommissionPercent = dto.CommissionPercent,
                 CommissionAmount = commissionAmt,
                 CommissionStatus = string.IsNullOrWhiteSpace(dto.CommissionStatus) ? "Pending" : dto.CommissionStatus.Trim(),
-                Status = status,
+                Status = normalizedStatus,
                 LostReason = dto.LostReason?.Trim() ?? string.Empty,
                 ExpectedCloseDate = dto.ExpectedCloseDate?.ToUniversalTime(),
                 Notes = dto.Notes?.Trim() ?? string.Empty,
                 IsActive = true,
             };
 
-            await _db.Deals.AddAsync(deal);
-            await _db.SaveChangesAsync();
-
-            // Seed default booking document checklist
+            // Seed default booking document checklist & token milestone in-memory first so gate checks see them
             var defaultDocs = new[] { "KYC ID", "Token Receipt", "Allotment Letter", "Sale Agreement", "RERA Doc", "Index II" };
             foreach (var dt in defaultDocs)
             {
-                await _db.DealDocuments.AddAsync(new DealDocument
+                deal.Documents.Add(new DealDocument
                 {
-                    DealId = deal.Id,
                     DocumentType = dt,
                     Title = dt,
                     IsVerified = dt == "Token Receipt" && deal.TokenAmount > 0,
@@ -270,9 +329,8 @@ namespace RealEstateCRM.Controllers
 
             if (deal.TokenAmount > 0)
             {
-                await _db.DealPaymentMilestones.AddAsync(new DealPaymentMilestone
+                deal.PaymentMilestones.Add(new DealPaymentMilestone
                 {
-                    DealId = deal.Id,
                     MilestoneTitle = "Booking Token",
                     DueDate = deal.TokenPaidAt ?? DateTime.UtcNow,
                     AmountDue = deal.TokenAmount,
@@ -283,8 +341,28 @@ namespace RealEstateCRM.Controllers
                 });
             }
 
+            // Enforce stage gates if creating directly in a gated stage (Agreement / Loan Processing / Registration / Closed Won)
+            if (normalizedStatus is "Agreement" or "Loan Processing" or "Registration" or "Closed Won")
+            {
+                var tempDeal = new Deal
+                {
+                    AgreedPrice = deal.AgreedPrice,
+                    PropertyId = deal.PropertyId,
+                    BuyerContactId = deal.BuyerContactId,
+                    LeadId = deal.LeadId,
+                    Status = "Token Paid",
+                    Documents = deal.Documents,
+                    PaymentMilestones = deal.PaymentMilestones,
+                };
+                var validation = _stageValidator.Validate(tempDeal, normalizedStatus, dto.LostReason, dto.Comment ?? "Initial deal creation", canReopen: true);
+                if (!validation.IsValid) return BuildStageValidationErrorResponse(validation);
+            }
+
+            await _db.Deals.AddAsync(deal);
+            await _db.SaveChangesAsync();
+
             // Auto-sync property & lead status
-            await SyncPropertyAndLeadStatusAsync(deal);
+            await SyncPropertyAndLeadStatusAsync(deal, previousStage: null, actorUserId: userId);
             await _db.SaveChangesAsync();
 
             return Ok(new { deal.Id, deal.DealNumber, deal.Status });
@@ -295,10 +373,17 @@ namespace RealEstateCRM.Controllers
         {
             var err = await RbacAuthorization.RequirePermissionAsync(_db, _rbac, userId, "deals.edit");
             if (err != null) return err;
+            if (dto == null || string.IsNullOrWhiteSpace(dto.Title))
+                return BadRequest("Booking title is required.");
 
-            var deal = await _db.Deals.FirstOrDefaultAsync(d => d.Id == id && d.IsActive);
-            if (deal == null) return NotFound();
+            var (deal, accessErr) = await FindScopedDealAsync(id, userId, includeChildren: true);
+            if (accessErr != null) return accessErr;
 
+            var previousStage = _stageValidator.NormalizeStage(deal!.Status) ?? deal.Status;
+            var targetStageRaw = string.IsNullOrWhiteSpace(dto.Status) ? deal.Status : dto.Status.Trim();
+            var canReopen = await CanUserReopenDealAsync(userId);
+
+            // Apply updated core fields before running stage transition / gate checks
             AuditUserValidation.SetAuditUser(_db, userId);
             deal.Title = dto.Title.Trim();
             deal.LeadId = dto.LeadId;
@@ -312,14 +397,27 @@ namespace RealEstateCRM.Controllers
             deal.CommissionPercent = dto.CommissionPercent;
             deal.CommissionAmount = dto.CommissionAmount ?? Math.Round(dto.AgreedPrice * (dto.CommissionPercent / 100m), 2);
             deal.CommissionStatus = string.IsNullOrWhiteSpace(dto.CommissionStatus) ? deal.CommissionStatus : dto.CommissionStatus.Trim();
-            deal.Status = string.IsNullOrWhiteSpace(dto.Status) ? deal.Status : dto.Status.Trim();
-            deal.LostReason = dto.LostReason?.Trim() ?? string.Empty;
             deal.ExpectedCloseDate = dto.ExpectedCloseDate?.ToUniversalTime();
             deal.Notes = dto.Notes?.Trim() ?? string.Empty;
 
-            await SyncPropertyAndLeadStatusAsync(deal);
+            var validation = _stageValidator.Validate(deal, targetStageRaw, dto.LostReason, dto.Comment, canReopen);
+            if (!validation.IsValid) return BuildStageValidationErrorResponse(validation);
+
+            if (deal.PropertyId is > 0 && !string.Equals(validation.NormalizedStage, "Lost", StringComparison.Ordinal))
+            {
+                var bookingConflict = await ValidatePropertyNotDoubleBookedAsync(deal.PropertyId.Value, excludeDealId: deal.Id);
+                if (bookingConflict != null) return bookingConflict;
+            }
+
+            _db.DealStageChangeComment = dto.Comment?.Trim();
+            deal.Status = validation.NormalizedStage;
+            deal.LostReason = string.Equals(validation.NormalizedStage, "Lost", StringComparison.Ordinal)
+                ? (dto.LostReason?.Trim() ?? string.Empty)
+                : (dto.LostReason?.Trim() ?? deal.LostReason);
+
+            await SyncPropertyAndLeadStatusAsync(deal, previousStage, userId);
             await _db.SaveChangesAsync();
-            return Ok(new { deal.Id, deal.DealNumber, deal.Status });
+            return Ok(new { deal.Id, deal.DealNumber, deal.Status, deal.LostReason });
         }
 
         [HttpPatch("{id:int}/stage")]
@@ -327,24 +425,37 @@ namespace RealEstateCRM.Controllers
         {
             var err = await RbacAuthorization.RequireAnyPermissionAsync(_db, _rbac, userId, "deals.change_status", "deals.edit");
             if (err != null) return err;
-            if (dto == null || string.IsNullOrWhiteSpace(dto.Status)) return BadRequest("Stage status is required.");
+            if (dto == null || string.IsNullOrWhiteSpace(dto.Status))
+                return BadRequest(new { code = "INVALID_STAGE", message = "Stage status is required." });
 
-            var nextStage = dto.Status.Trim();
-            if (string.Equals(nextStage, "Lost", StringComparison.OrdinalIgnoreCase) && string.IsNullOrWhiteSpace(dto.LostReason))
-                return BadRequest("Lost reason is required when marking a deal Lost.");
+            var (deal, accessErr) = await FindScopedDealAsync(id, userId, includeChildren: true);
+            if (accessErr != null) return accessErr;
 
-            var deal = await _db.Deals.FirstOrDefaultAsync(d => d.Id == id && d.IsActive);
-            if (deal == null) return NotFound();
+            var previousStage = _stageValidator.NormalizeStage(deal!.Status) ?? deal.Status;
+            var canReopen = await CanUserReopenDealAsync(userId);
+            var validation = _stageValidator.Validate(deal, dto.Status, dto.LostReason, dto.Comment, canReopen);
+            if (!validation.IsValid) return BuildStageValidationErrorResponse(validation);
+
+            // Prevent double-booking when reopening from Lost into an active stage
+            if (string.Equals(previousStage, "Lost", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(validation.NormalizedStage, "Lost", StringComparison.Ordinal) &&
+                deal.PropertyId is > 0)
+            {
+                var bookingConflict = await ValidatePropertyNotDoubleBookedAsync(deal.PropertyId.Value, excludeDealId: deal.Id);
+                if (bookingConflict != null) return bookingConflict;
+            }
 
             AuditUserValidation.SetAuditUser(_db, userId);
-            _db.DealStageChangeComment = dto.Comment;
-            deal.Status = nextStage;
-            if (string.Equals(nextStage, "Lost", StringComparison.OrdinalIgnoreCase))
+            _db.DealStageChangeComment = dto.Comment?.Trim();
+            deal.Status = validation.NormalizedStage;
+            if (string.Equals(validation.NormalizedStage, "Lost", StringComparison.Ordinal))
+            {
                 deal.LostReason = dto.LostReason!.Trim();
+            }
 
-            await SyncPropertyAndLeadStatusAsync(deal);
+            await SyncPropertyAndLeadStatusAsync(deal, previousStage, userId);
             await _db.SaveChangesAsync();
-            return Ok(new { deal.Id, deal.Status });
+            return Ok(new { deal.Id, deal.DealNumber, deal.Status, deal.LostReason });
         }
 
         [HttpPost("{id:int}/milestones")]
@@ -352,7 +463,9 @@ namespace RealEstateCRM.Controllers
         {
             var err = await RbacAuthorization.RequirePermissionAsync(_db, _rbac, userId, "deals.edit");
             if (err != null) return err;
-            if (!await _db.Deals.AnyAsync(d => d.Id == id && d.IsActive)) return NotFound();
+
+            var (_, accessErr) = await FindScopedDealAsync(id, userId);
+            if (accessErr != null) return accessErr;
 
             AuditUserValidation.SetAuditUser(_db, userId);
             var milestone = new DealPaymentMilestone
@@ -378,6 +491,9 @@ namespace RealEstateCRM.Controllers
             var err = await RbacAuthorization.RequirePermissionAsync(_db, _rbac, userId, "deals.edit");
             if (err != null) return err;
 
+            var (_, accessErr) = await FindScopedDealAsync(id, userId);
+            if (accessErr != null) return accessErr;
+
             var m = await _db.DealPaymentMilestones.FirstOrDefaultAsync(x => x.Id == milestoneId && x.DealId == id);
             if (m == null) return NotFound();
 
@@ -400,7 +516,9 @@ namespace RealEstateCRM.Controllers
         {
             var err = await RbacAuthorization.RequirePermissionAsync(_db, _rbac, userId, "deals.edit");
             if (err != null) return err;
-            if (!await _db.Deals.AnyAsync(d => d.Id == id && d.IsActive)) return NotFound();
+
+            var (_, accessErr) = await FindScopedDealAsync(id, userId);
+            if (accessErr != null) return accessErr;
 
             AuditUserValidation.SetAuditUser(_db, userId);
             var doc = new DealDocument
@@ -425,6 +543,9 @@ namespace RealEstateCRM.Controllers
             var err = await RbacAuthorization.RequirePermissionAsync(_db, _rbac, userId, "deals.edit");
             if (err != null) return err;
 
+            var (_, accessErr) = await FindScopedDealAsync(id, userId);
+            if (accessErr != null) return accessErr;
+
             var doc = await _db.DealDocuments.FirstOrDefaultAsync(x => x.Id == docId && x.DealId == id);
             if (doc == null) return NotFound();
 
@@ -443,17 +564,115 @@ namespace RealEstateCRM.Controllers
             var err = await RbacAuthorization.RequirePermissionAsync(_db, _rbac, userId, "deals.delete");
             if (err != null) return err;
 
-            var deal = await _db.Deals.FirstOrDefaultAsync(d => d.Id == id && d.IsActive);
-            if (deal == null) return NotFound();
+            var (deal, accessErr) = await FindScopedDealAsync(id, userId);
+            if (accessErr != null) return accessErr;
 
             AuditUserValidation.SetAuditUser(_db, userId);
-            deal.IsActive = false;
+            deal!.IsActive = false;
             await _db.SaveChangesAsync();
             return NoContent();
         }
 
-        private async Task SyncPropertyAndLeadStatusAsync(Deal deal)
+        private async Task<(Deal? Deal, IActionResult? Error)> FindScopedDealAsync(int id, int userId, bool includeChildren = false)
         {
+            var exists = await _db.Deals.AsNoTracking().AnyAsync(d => d.Id == id && d.IsActive);
+            if (!exists) return (null, NotFound());
+
+            IQueryable<Deal> baseQuery = _db.Deals.Where(d => d.IsActive && d.Id == id);
+            if (includeChildren)
+            {
+                baseQuery = baseQuery
+                    .Include(d => d.Documents)
+                    .Include(d => d.PaymentMilestones);
+            }
+
+            var scoped = await RbacRecordScopeHelper.ApplyDealOwnerScopeAsync(_db, _rbac, userId, baseQuery);
+            var deal = await scoped.FirstOrDefaultAsync();
+            if (deal == null)
+            {
+                return (null, ApiForbiddenResult.Create("You do not have access to this booking."));
+            }
+
+            return (deal, null);
+        }
+
+        private async Task<bool> CanUserReopenDealAsync(int userId)
+        {
+            return await _rbac.IsAdminUserAsync(userId)
+                || await _rbac.HasPermissionAsync(userId, "deals.reopen");
+        }
+
+        private IActionResult BuildStageValidationErrorResponse(DealStageValidationResult result)
+        {
+            var payload = new
+            {
+                code = result.Code,
+                message = result.Message,
+                targetStage = result.NormalizedStage,
+                missingRequirements = result.MissingRequirements,
+            };
+
+            if (result.StatusCode == StatusCodes.Status403Forbidden)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, payload);
+            }
+
+            return BadRequest(payload);
+        }
+
+        private async Task<IActionResult?> ValidatePropertyNotDoubleBookedAsync(int propertyId, int? excludeDealId)
+        {
+            var property = await _db.Properties.AsNoTracking()
+                .FirstOrDefaultAsync(p => p.Id == propertyId && p.IsActive);
+
+            if (property == null)
+            {
+                return BadRequest(new
+                {
+                    code = "PROPERTY_NOT_FOUND",
+                    message = "Selected property does not exist or is inactive.",
+                });
+            }
+
+            if (string.Equals(property.Status, "Sold", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(property.Status, "Rented", StringComparison.OrdinalIgnoreCase))
+            {
+                return BadRequest(new
+                {
+                    code = "PROPERTY_ALREADY_BOOKED",
+                    message = $"Property {property.PropertyCode} ({property.Title}) is already marked {property.Status}.",
+                });
+            }
+
+            var conflictingDeal = await _db.Deals.AsNoTracking()
+                .Where(d => d.IsActive && d.PropertyId == propertyId && d.Status != "Lost")
+                .Where(d => !excludeDealId.HasValue || d.Id != excludeDealId.Value)
+                .Select(d => new { d.DealNumber, d.Status })
+                .FirstOrDefaultAsync();
+
+            if (conflictingDeal != null)
+            {
+                return BadRequest(new
+                {
+                    code = "PROPERTY_ALREADY_BOOKED",
+                    message = $"Property {property.PropertyCode} is already locked under active booking {conflictingDeal.DealNumber} ({conflictingDeal.Status}).",
+                });
+            }
+
+            return null;
+        }
+
+        private async Task SyncPropertyAndLeadStatusAsync(Deal deal, string? previousStage, int actorUserId)
+        {
+            var otherActivePropertyDeals = deal.PropertyId is > 0
+                ? await _db.Deals.AsNoTracking()
+                    .Where(d => d.IsActive && d.Id != deal.Id && d.PropertyId == deal.PropertyId.Value && d.Status != "Lost")
+                    .Select(d => d.Status)
+                    .ToListAsync()
+                : new List<string>();
+
+            var hasOtherClosedWon = otherActivePropertyDeals.Any(s => string.Equals(s, "Closed Won", StringComparison.OrdinalIgnoreCase));
+
             if (deal.PropertyId is > 0)
             {
                 var property = await _db.Properties.FirstOrDefaultAsync(p => p.Id == deal.PropertyId.Value);
@@ -467,11 +686,25 @@ namespace RealEstateCRM.Controllers
                     }
                     else if (string.Equals(deal.Status, "Lost", StringComparison.OrdinalIgnoreCase))
                     {
-                        property.Status = "Available";
+                        if (!hasOtherClosedWon)
+                        {
+                            property.Status = otherActivePropertyDeals.Count > 0 ? "Hold" : "Available";
+                        }
+                    }
+                    else if (string.Equals(previousStage, "Closed Won", StringComparison.OrdinalIgnoreCase))
+                    {
+                        // Reopening Closed Won: only revert to Hold if no other active deal exists for that property
+                        if (otherActivePropertyDeals.Count == 0)
+                        {
+                            property.Status = "Hold";
+                        }
                     }
                     else if (deal.TokenAmount > 0 || deal.Status is "Token Paid" or "Hold" or "Agreement" or "Loan Processing" or "Registration")
                     {
-                        property.Status = "Hold";
+                        if (!hasOtherClosedWon)
+                        {
+                            property.Status = "Hold";
+                        }
                     }
                 }
             }
@@ -482,9 +715,36 @@ namespace RealEstateCRM.Controllers
                 if (lead != null)
                 {
                     if (string.Equals(deal.Status, "Closed Won", StringComparison.OrdinalIgnoreCase))
+                    {
                         lead.Status = "Converted";
-                    else if (!string.Equals(deal.Status, "Lost", StringComparison.OrdinalIgnoreCase) && lead.Status != "Converted")
+                    }
+                    else if (string.Equals(previousStage, "Closed Won", StringComparison.OrdinalIgnoreCase) &&
+                             string.Equals(lead.Status, "Converted", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var actorName = await _db.Users.AsNoTracking()
+                            .Where(u => u.Id == actorUserId)
+                            .Select(u => u.FullName)
+                            .FirstOrDefaultAsync() ?? "Admin";
+
+                        await _db.ActivityLogs.AddAsync(new ActivityLog
+                        {
+                            EntityType = "deal",
+                            EntityId = deal.Id,
+                            ActionType = "reopen_warning",
+                            ActorUserId = actorUserId,
+                            ActorName = actorName,
+                            FieldName = "lead_status",
+                            OldValue = "Converted",
+                            NewValue = "Converted",
+                            Message = $"Warning: Deal reopened from Closed Won; linked buyer lead ({lead.FirstName} {lead.LastName}) remains 'Converted' unless manually changed.".Trim(),
+                            CreatedAt = DateTime.UtcNow,
+                        });
+                    }
+                    else if (!string.Equals(deal.Status, "Lost", StringComparison.OrdinalIgnoreCase) &&
+                             !string.Equals(lead.Status, "Converted", StringComparison.OrdinalIgnoreCase))
+                    {
                         lead.Status = "Negotiating";
+                    }
                 }
             }
         }

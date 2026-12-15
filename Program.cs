@@ -17,8 +17,19 @@ builder.Services.AddSwaggerGen();
 builder.Services.AddDbContext<RealEstateDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection")));
 
+var devDefaultOrigins = builder.Environment.IsDevelopment()
+    ? new[]
+    {
+        "http://localhost:4200",
+        "https://localhost:4200",
+        "http://localhost:8081",
+        "http://localhost:19006"
+    }
+    : Array.Empty<string>();
+
 var configuredOrigins = (builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? Array.Empty<string>())
     .SelectMany(o => o.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+    .Concat(devDefaultOrigins)
     .Where(o => !string.IsNullOrWhiteSpace(o))
     .Distinct(StringComparer.OrdinalIgnoreCase)
     .ToArray();
@@ -34,17 +45,6 @@ builder.Services.AddCors(options =>
                 .AllowAnyHeader()
                 .AllowCredentials();
         }
-        else if (builder.Environment.IsDevelopment())
-        {
-            policy.WithOrigins(
-                    "http://localhost:4200",
-                    "https://localhost:4200",
-                    "http://localhost:8081",
-                    "http://localhost:19006")
-                .AllowAnyMethod()
-                .AllowAnyHeader()
-                .AllowCredentials();
-        }
     });
 });
 
@@ -55,6 +55,7 @@ builder.Services.AddScoped<IRbacService, RbacService>();
 builder.Services.AddScoped<ICompanyProfileService, CompanyProfileService>();
 builder.Services.AddScoped<ILeadSyncRoundRobinService, LeadSyncRoundRobinService>();
 builder.Services.AddScoped<IWebhookLeadIngestionService, WebhookLeadIngestionService>();
+builder.Services.AddScoped<IDealStageTransitionValidator, DealStageTransitionValidator>();
 builder.Services.AddHostedService<FollowUpSlaWorker>();
 
 var app = builder.Build();
@@ -78,10 +79,6 @@ if (swaggerEnabled)
 
 app.UseCors("ConfiguredCors");
 app.UseStaticFiles();
-if (app.Environment.IsDevelopment())
-{
-    app.UseHttpsRedirection();
-}
 app.UseAuthorization();
 
 app.MapGet("/health", () => Results.Ok(new { status = "ok", timestamp = DateTime.UtcNow }));

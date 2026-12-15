@@ -48,6 +48,7 @@ namespace RealEstateCRM.Helpers
                 ("deals", "assign", "deals.assign", "Assign deal owner"),
                 ("deals", "self_assign", "deals.self_assign", "Self-assign deal owner"),
                 ("deals", "change_status", "deals.change_status", "Change booking stage"),
+                ("deals", "reopen", "deals.reopen", "Reopen closed or lost deals"),
                 ("deals", "export", "deals.export", "Export deals"),
                 ("contacts", "view", "contacts.view", "View contacts"),
                 ("contacts", "create", "contacts.create", "Create contacts"),
@@ -147,18 +148,35 @@ namespace RealEstateCRM.Helpers
             var allPerms = await db.Permissions.AsNoTracking().ToListAsync(ct);
 
             var managerRole = await db.Roles.FirstOrDefaultAsync(r => r.Name == "Sales Manager", ct);
-            if (managerRole != null && !await db.RolePermissions.AnyAsync(rp => rp.RoleId == managerRole.Id, ct))
+            if (managerRole != null)
             {
-                foreach (var p in allPerms.Where(p => p.Module != "roles" && p.Code != "settings.manage" && p.Code != "users.delete"))
+                if (!await db.RolePermissions.AnyAsync(rp => rp.RoleId == managerRole.Id, ct))
                 {
-                    await db.RolePermissions.AddAsync(new RolePermission
+                    foreach (var p in allPerms.Where(p => p.Module != "roles" && p.Code != "settings.manage" && p.Code != "users.delete"))
                     {
-                        RoleId = managerRole.Id,
-                        PermissionId = p.Id,
-                        AccessScope = AccessScope.All,
-                    }, ct);
+                        await db.RolePermissions.AddAsync(new RolePermission
+                        {
+                            RoleId = managerRole.Id,
+                            PermissionId = p.Id,
+                            AccessScope = AccessScope.All,
+                        }, ct);
+                    }
+                    await db.SaveChangesAsync(ct);
                 }
-                await db.SaveChangesAsync(ct);
+                else
+                {
+                    var reopenPerm = allPerms.FirstOrDefault(p => p.Code == "deals.reopen");
+                    if (reopenPerm != null && !await db.RolePermissions.AnyAsync(rp => rp.RoleId == managerRole.Id && rp.PermissionId == reopenPerm.Id, ct))
+                    {
+                        await db.RolePermissions.AddAsync(new RolePermission
+                        {
+                            RoleId = managerRole.Id,
+                            PermissionId = reopenPerm.Id,
+                            AccessScope = AccessScope.All,
+                        }, ct);
+                        await db.SaveChangesAsync(ct);
+                    }
+                }
             }
 
             var advisorRole = await db.Roles.FirstOrDefaultAsync(r => r.Name == "Property Advisor", ct);
