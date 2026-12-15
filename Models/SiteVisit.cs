@@ -52,6 +52,11 @@ namespace RealEstateCRM.Models
         [MaxLength(24)]
         public string BuyerInterest { get; set; } = string.Empty;
 
+        /// <summary>Positive | Neutral | Negative</summary>
+        [Column("outcome")]
+        [MaxLength(32)]
+        public string Outcome { get; set; } = string.Empty;
+
         [Column("feedback_notes")]
         public string FeedbackNotes { get; set; } = string.Empty;
 

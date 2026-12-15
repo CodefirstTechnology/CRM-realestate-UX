@@ -206,6 +206,7 @@ namespace RealEstateCRM.DTO
         public bool PickupRequired { get; set; }
         public string VisitStatus { get; set; } = "Scheduled";
         public string BuyerInterest { get; set; } = string.Empty;
+        public string Outcome { get; set; } = string.Empty;
         public string FeedbackNotes { get; set; } = string.Empty;
         public DateTime? NextFollowupAt { get; set; }
     }
@@ -214,6 +215,7 @@ namespace RealEstateCRM.DTO
     {
         public string VisitStatus { get; set; } = "Completed";
         public string BuyerInterest { get; set; } = "Warm";
+        public string Outcome { get; set; } = string.Empty;
         public string FeedbackNotes { get; set; } = string.Empty;
         public DateTime? NextFollowupAt { get; set; }
     }
@@ -232,7 +234,8 @@ namespace RealEstateCRM.DTO
         public decimal CommissionPercent { get; set; } = 2.0m;
         public decimal? CommissionAmount { get; set; }
         public string CommissionStatus { get; set; } = "Pending";
-        public string Status { get; set; } = "Token Paid";
+        public string Status { get; set; } = string.Empty;
+        public int? SourceSiteVisitId { get; set; }
         public string LostReason { get; set; } = string.Empty;
         public string? Comment { get; set; }
         public DateTime? ExpectedCloseDate { get; set; }
@@ -244,6 +247,10 @@ namespace RealEstateCRM.DTO
         public string Status { get; set; } = string.Empty;
         public string? LostReason { get; set; }
         public string? Comment { get; set; }
+        public decimal? TokenAmount { get; set; }
+        public DateTime? TokenPaidAt { get; set; }
+        public string? TokenPaymentMode { get; set; }
+        public string? PaymentReference { get; set; }
     }
 
     public class MilestoneUpsertDto

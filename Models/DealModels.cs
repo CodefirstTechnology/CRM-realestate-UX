@@ -68,10 +68,16 @@ namespace RealEstateCRM.Models
         [MaxLength(24)]
         public string CommissionStatus { get; set; } = "Pending";
 
-        /// <summary>Token Paid | Hold | Agreement | Loan Processing | Registration | Closed Won | Lost</summary>
+        /// <summary>Discussion | Token Paid | Hold | Agreement | Loan Processing | Registration | Closed Won | Lost</summary>
         [Column("status")]
         [MaxLength(40)]
-        public string Status { get; set; } = "Token Paid";
+        public string Status { get; set; } = "Discussion";
+
+        [Column("source_site_visit_id")]
+        public int? SourceSiteVisitId { get; set; }
+
+        [ForeignKey(nameof(SourceSiteVisitId))]
+        public SiteVisit? SourceSiteVisit { get; set; }
 
         [Column("lost_reason")]
         [MaxLength(512)]

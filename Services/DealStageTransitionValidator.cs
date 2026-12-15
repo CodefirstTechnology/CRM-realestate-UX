@@ -2,6 +2,15 @@ using RealEstateCRM.Models;
 
 namespace RealEstateCRM.Services
 {
+    public sealed class DealStageValidationContext
+    {
+        public bool CanReopen { get; init; }
+        public string TransactionType { get; init; } = "Buy";
+        public string? PropertyStatus { get; init; }
+        public string? ConflictingDealDescription { get; init; }
+        public IReadOnlyCollection<string> VisitedStages { get; init; } = Array.Empty<string>();
+    }
+
     public interface IDealStageTransitionValidator
     {
         string? NormalizeStage(string? stage);
@@ -10,7 +19,7 @@ namespace RealEstateCRM.Services
             string? targetStageRaw,
             string? lostReason,
             string? comment,
-            bool canReopen);
+            DealStageValidationContext context);
     }
 
     public sealed class DealStageValidationResult
@@ -47,12 +56,13 @@ namespace RealEstateCRM.Services
 
     /// <summary>
     /// Enforces canonical pipeline stages, state-machine transition rules,
-    /// mandatory audit comments, and document/milestone compliance gates for Deals.
+    /// property locking, mandatory audit comments, and document/milestone compliance gates for Deals.
     /// </summary>
     public class DealStageTransitionValidator : IDealStageTransitionValidator
     {
         public static readonly string[] CanonicalStages =
         {
+            "Discussion",
             "Token Paid",
             "Hold",
             "Agreement",
@@ -62,7 +72,7 @@ namespace RealEstateCRM.Services
             "Lost",
         };
 
-        public static readonly string[] RequiredClosingDocuments =
+        public static readonly string[] RequiredSaleClosingDocuments =
         {
             "KYC ID",
             "Token Receipt",
@@ -72,13 +82,21 @@ namespace RealEstateCRM.Services
             "Index II",
         };
 
+        public static readonly string[] RequiredRentClosingDocuments =
+        {
+            "KYC ID",
+            "Token Receipt",
+            "Sale Agreement",
+        };
+
         private static readonly Dictionary<string, int> ProgressionOrder = new(StringComparer.OrdinalIgnoreCase)
         {
-            ["Token Paid"] = 0,
-            ["Agreement"] = 1,
-            ["Loan Processing"] = 2,
-            ["Registration"] = 3,
-            ["Closed Won"] = 4,
+            ["Discussion"] = 0,
+            ["Token Paid"] = 1,
+            ["Agreement"] = 2,
+            ["Loan Processing"] = 3,
+            ["Registration"] = 4,
+            ["Closed Won"] = 5,
         };
 
         public string? NormalizeStage(string? stage)
@@ -93,7 +111,7 @@ namespace RealEstateCRM.Services
             string? targetStageRaw,
             string? lostReason,
             string? comment,
-            bool canReopen)
+            DealStageValidationContext context)
         {
             var nextStage = NormalizeStage(targetStageRaw);
             if (nextStage == null)
@@ -104,7 +122,7 @@ namespace RealEstateCRM.Services
                     $"Invalid deal stage '{targetStageRaw}'. Allowed stages: {string.Join(", ", CanonicalStages)}.");
             }
 
-            var currentStage = NormalizeStage(deal.Status) ?? "Token Paid";
+            var currentStage = NormalizeStage(deal.Status) ?? "Discussion";
             var trimmedComment = comment?.Trim() ?? string.Empty;
             var trimmedLostReason = lostReason?.Trim() ?? string.Empty;
 
@@ -124,7 +142,7 @@ namespace RealEstateCRM.Services
             var isTerminalCurrent = currentStage is "Closed Won" or "Lost";
             if (isTerminalCurrent)
             {
-                if (!canReopen)
+                if (!context.CanReopen)
                 {
                     return DealStageValidationResult.Fail(
                         StatusCodes.Status403Forbidden,
@@ -156,7 +174,20 @@ namespace RealEstateCRM.Services
                 return DealStageValidationResult.Success(nextStage);
             }
 
-            // Transition comment checks for non-terminal backward moves or skipped stages
+            // Entering Hold from Discussion without token requires an explicit comment justifying the unpaid hold
+            if (string.Equals(currentStage, "Discussion", StringComparison.Ordinal) &&
+                string.Equals(nextStage, "Hold", StringComparison.Ordinal) &&
+                deal.TokenAmount <= 0 &&
+                string.IsNullOrWhiteSpace(trimmedComment))
+            {
+                return DealStageValidationResult.Fail(
+                    StatusCodes.Status400BadRequest,
+                    "COMMENT_REQUIRED",
+                    "A reason/comment is required to place a property on Hold from Discussion without a token payment.",
+                    nextStage);
+            }
+
+            // Transition comment checks for backward movement or skipped intermediate stages
             if (!isTerminalCurrent && RequiresTransitionComment(currentStage, nextStage) && string.IsNullOrWhiteSpace(trimmedComment))
             {
                 return DealStageValidationResult.Fail(
@@ -167,7 +198,7 @@ namespace RealEstateCRM.Services
             }
 
             // Business & compliance gates for target stage entry
-            var missing = CollectStageGateFailures(deal, nextStage);
+            var missing = CollectStageGateFailures(deal, currentStage, nextStage, context);
             if (missing.Count > 0)
             {
                 return DealStageValidationResult.Fail(
@@ -185,14 +216,14 @@ namespace RealEstateCRM.Services
         {
             if (string.Equals(nextStage, "Hold", StringComparison.Ordinal))
             {
-                // Hold is allowed from any active pre-closing stage without mandatory comment
+                // Entering Hold from Token Paid..Registration is allowed without comment; Discussion->Hold unpaid check handled above
                 return false;
             }
 
             if (string.Equals(currentStage, "Hold", StringComparison.Ordinal))
             {
-                // Hold -> Agreement is sequential forward; backward to Token Paid or skipping further requires comment
-                return !string.Equals(nextStage, "Agreement", StringComparison.Ordinal);
+                // Hold -> Token Paid or Agreement is forward; backward to Discussion or skipping further requires comment
+                return nextStage is not ("Token Paid" or "Agreement");
             }
 
             if (ProgressionOrder.TryGetValue(currentStage, out var curIdx) &&
@@ -205,17 +236,61 @@ namespace RealEstateCRM.Services
             return false;
         }
 
-        private static List<string> CollectStageGateFailures(Deal deal, string targetStage)
+        private static List<string> CollectStageGateFailures(
+            Deal deal,
+            string currentStage,
+            string targetStage,
+            DealStageValidationContext context)
         {
             var missing = new List<string>();
             var docs = deal.Documents ?? new List<DealDocument>();
             var milestones = deal.PaymentMilestones ?? new List<DealPaymentMilestone>();
+            var isRent = string.Equals(context.TransactionType, "Rent", StringComparison.OrdinalIgnoreCase);
 
             bool IsDocVerified(string docType) =>
                 docs.Any(d => string.Equals(d.DocumentType, docType, StringComparison.OrdinalIgnoreCase) && d.IsVerified);
 
+            void CheckPropertyAvailableForLock()
+            {
+                if (!(deal.PropertyId is > 0))
+                {
+                    missing.Add("Link a Property before locking a booking");
+                    return;
+                }
+
+                if (!string.IsNullOrWhiteSpace(context.ConflictingDealDescription))
+                {
+                    missing.Add(context.ConflictingDealDescription);
+                    return;
+                }
+
+                // From Discussion or Lost, Property.Status must strictly be Available
+                if (currentStage is "Discussion" or "Lost" &&
+                    !string.Equals(context.PropertyStatus, "Available", StringComparison.OrdinalIgnoreCase))
+                {
+                    missing.Add($"Property must be Available (currently '{context.PropertyStatus ?? "Unknown"}')");
+                }
+            }
+
             switch (targetStage)
             {
+                case "Token Paid":
+                    if (deal.TokenAmount <= 0)
+                        missing.Add("Enter a Token Amount greater than ₹0");
+                    if (!deal.TokenPaidAt.HasValue)
+                        missing.Add("Provide Token Paid date");
+                    if (string.IsNullOrWhiteSpace(deal.TokenPaymentMode))
+                        missing.Add("Select Token Payment Mode (RTGS, Cheque, UPI, or Cash)");
+                    CheckPropertyAvailableForLock();
+                    break;
+
+                case "Hold":
+                    if (currentStage is "Discussion" or "Lost")
+                    {
+                        CheckPropertyAvailableForLock();
+                    }
+                    break;
+
                 case "Agreement":
                     if (deal.AgreedPrice <= 0)
                         missing.Add("Set Agreed Price greater than ₹0");
@@ -227,11 +302,15 @@ namespace RealEstateCRM.Services
                         missing.Add("Verify document: KYC ID");
                     if (!IsDocVerified("Token Receipt"))
                         missing.Add("Verify document: Token Receipt");
+                    if (currentStage is "Discussion" or "Lost")
+                        CheckPropertyAvailableForLock();
                     break;
 
                 case "Loan Processing":
                     if (!IsDocVerified("Sale Agreement"))
                         missing.Add("Verify document: Sale Agreement");
+                    if (currentStage is "Discussion" or "Lost")
+                        CheckPropertyAvailableForLock();
                     break;
 
                 case "Registration":
@@ -245,38 +324,32 @@ namespace RealEstateCRM.Services
                         missing.Add($"Clear overdue milestone: {overdue.MilestoneTitle}");
                     }
 
-                    var todayUtc = DateTime.UtcNow.Date;
-                    foreach (var due in milestones.Where(m =>
-                        m.DueDate.HasValue &&
-                        m.DueDate.Value.Date <= todayUtc &&
-                        !string.Equals(m.Status, "Paid", StringComparison.OrdinalIgnoreCase) &&
-                        !string.Equals(m.Status, "Overdue", StringComparison.OrdinalIgnoreCase)))
-                    {
-                        missing.Add($"Pay scheduled milestone: {due.MilestoneTitle}");
-                    }
-
-                    if (deal.AgreedPrice > 0)
-                    {
-                        var totalPaid = milestones.Sum(m => m.AmountPaid);
-                        var required80 = Math.Round(deal.AgreedPrice * 0.80m, 2);
-                        if (totalPaid < required80)
-                        {
-                            missing.Add($"Collect at least 80% of Agreed Price (Paid ₹{totalPaid:N0} of ₹{required80:N0} required)");
-                        }
-                    }
+                    if (currentStage is "Discussion" or "Lost")
+                        CheckPropertyAvailableForLock();
                     break;
 
                 case "Closed Won":
-                    foreach (var docType in RequiredClosingDocuments)
+                    if (!isRent)
+                    {
+                        var visitedSet = new HashSet<string>(context.VisitedStages, StringComparer.OrdinalIgnoreCase)
+                        {
+                            currentStage
+                        };
+                        if (!visitedSet.Contains("Agreement") || !visitedSet.Contains("Registration"))
+                        {
+                            missing.Add("Sale deals must pass through Agreement and Registration before Closed Won");
+                        }
+                    }
+
+                    var requiredDocs = isRent ? RequiredRentClosingDocuments : RequiredSaleClosingDocuments;
+                    foreach (var docType in requiredDocs)
                     {
                         if (!IsDocVerified(docType))
                             missing.Add($"Verify document: {docType}");
                     }
 
                     if (deal.AgreedPrice <= 0)
-                    {
                         missing.Add("Set Agreed Price greater than ₹0");
-                    }
 
                     foreach (var pending in milestones.Where(m =>
                         string.Equals(m.Status, "Pending", StringComparison.OrdinalIgnoreCase) ||

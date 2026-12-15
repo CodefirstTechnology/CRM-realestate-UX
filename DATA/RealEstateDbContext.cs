@@ -157,6 +157,8 @@ namespace RealEstateCRM.DATA
                 .HasOne(d => d.Property).WithMany().HasForeignKey(d => d.PropertyId).OnDelete(DeleteBehavior.SetNull);
             modelBuilder.Entity<Deal>()
                 .HasOne(d => d.DealOwner).WithMany().HasForeignKey(d => d.DealOwnerId).OnDelete(DeleteBehavior.SetNull);
+            modelBuilder.Entity<Deal>()
+                .HasOne(d => d.SourceSiteVisit).WithMany().HasForeignKey(d => d.SourceSiteVisitId).OnDelete(DeleteBehavior.SetNull);
 
             modelBuilder.Entity<DealStageHistory>().Property(e => e.Id).UseIdentityAlwaysColumn();
             modelBuilder.Entity<DealStageHistory>().HasIndex(h => new { h.DealId, h.ChangedAt });
